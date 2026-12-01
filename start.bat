@@ -1,14 +1,14 @@
 @echo off
 setlocal
 cd /d "%~dp0"
-where php >nul 2>&1
+where node >nul 2>&1
 if errorlevel 1 (
-  echo PHP was not found. Install PHP 8.2 or newer with pdo_sqlite enabled.
+  echo Node.js was not found. Install Node.js 24 or newer: winget install OpenJS.NodeJS.LTS
   pause
   exit /b 1
 )
-php run.php %*
+node server.js %*
 if errorlevel 1 (
-  echo If port 8080 is busy, try: php run.php 8081
+  echo If port 8080 is busy, try: start.bat 8081
   pause
 )

@@ -7,16 +7,15 @@
 
 These are the presentation login details included in `.env`.
 
-The public link works while the laptop, PHP server and Cloudflare tunnel are running. Starting a new temporary tunnel can change the URL.
+The public link works while the laptop, Node.js server and Cloudflare tunnel are running. Starting a new temporary tunnel can change the URL.
 
 ## Run locally
 
-Double-click `start.bat`, or run `php run.php` from the project folder.
+Double-click `start.bat`, or run `node server.js` from the project folder. Needs Node.js 24 or newer.
 
 - Website: http://localhost:8080
 - Admin dashboard: http://localhost:8080/admin
 
-If PHP reports that SQLite is disabled, use the command in [start-website-command.txt](start-website-command.txt) in Command Prompt.
 
 ## Cholo website
 

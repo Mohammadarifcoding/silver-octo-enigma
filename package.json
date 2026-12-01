@@ -1,0 +1,11 @@
+{
+  "name": "kpi-college-website",
+  "private": true,
+  "type": "module",
+  "description": "Khulna Polytechnic Institute website with an admin dashboard. Node.js and SQLite, no packages.",
+  "engines": { "node": ">=24" },
+  "scripts": {
+    "start": "node server.js",
+    "test": "python tests/integration.py"
+  }
+}

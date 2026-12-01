@@ -4,7 +4,6 @@
 
   const $ = (s, el = document) => el.querySelector(s);
   const $$ = (s, el = document) => Array.from(el.querySelectorAll(s));
-  const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   document.documentElement.classList.add("js");
 
   /* ---------- Sticky header + back-to-top ---------- */
@@ -46,81 +45,6 @@
       }
     });
   });
-
-  /* ---------- Scroll reveal ---------- */
-  const reveals = $$(".reveal");
-  if ("IntersectionObserver" in window && !reduceMotion) {
-    const io = new IntersectionObserver((entries) => {
-      entries.forEach((en) => {
-        if (en.isIntersecting) {
-          en.target.classList.add("in");
-          io.unobserve(en.target);
-        }
-      });
-    }, { threshold: 0.14, rootMargin: "0px 0px -40px 0px" });
-    reveals.forEach((el) => io.observe(el));
-  } else {
-    reveals.forEach((el) => el.classList.add("in"));
-  }
-
-  /* ---------- Animated counters ---------- */
-  const counters = $$("[data-count]");
-  const formatNum = (n, decimals) => n.toLocaleString("en-US", { minimumFractionDigits: decimals, maximumFractionDigits: decimals });
-  const runCounter = (el) => {
-    const target = parseFloat(el.dataset.count);
-    const decimals = (el.dataset.count.split(".")[1] || "").length;
-    const suffix = el.dataset.suffix || "";
-    const plain = el.hasAttribute("data-plain");
-    if (reduceMotion) { el.textContent = (plain ? target : formatNum(target, decimals)) + suffix; return; }
-    const dur = 1600;
-    const start = performance.now();
-    const tick = (now) => {
-      const p = Math.min((now - start) / dur, 1);
-      const eased = 1 - Math.pow(1 - p, 3);
-      const val = target * eased;
-      el.textContent = (plain ? Math.round(val) : formatNum(val, decimals)) + suffix;
-      if (p < 1) requestAnimationFrame(tick);
-    };
-    requestAnimationFrame(tick);
-  };
-  if (counters.length && "IntersectionObserver" in window) {
-    const cio = new IntersectionObserver((entries) => {
-      entries.forEach((en) => {
-        if (en.isIntersecting) { runCounter(en.target); cio.unobserve(en.target); }
-      });
-    }, { threshold: 0.6 });
-    counters.forEach((c) => cio.observe(c));
-  }
-
-  /* ---------- Technology list: cursor-following image preview ---------- */
-  const preview = $(".hover-preview");
-  if (preview && window.matchMedia("(hover: hover) and (min-width: 981px)").matches) {
-    const img = $("img", preview);
-    let x = 0, y = 0, cx = 0, cy = 0, raf = null;
-    const follow = () => {
-      cx += (x - cx) * 0.18;
-      cy += (y - cy) * 0.18;
-      preview.style.left = cx + "px";
-      preview.style.top = cy + "px";
-      raf = requestAnimationFrame(follow);
-    };
-    $$(".tech-row").forEach((row) => {
-      row.addEventListener("mouseenter", (e) => {
-        img.src = row.dataset.img;
-        img.alt = "";
-        x = cx = e.clientX + 170;
-        y = cy = e.clientY;
-        preview.classList.add("show");
-        if (!raf) follow();
-      });
-      row.addEventListener("mousemove", (e) => { x = e.clientX + 170; y = e.clientY; });
-      row.addEventListener("mouseleave", () => {
-        preview.classList.remove("show");
-        cancelAnimationFrame(raf);
-        raf = null;
-      });
-    });
-  }
 
   /* ---------- Notice tabs (home + notices page) ---------- */
   $$("[data-tabs]").forEach((group) => {

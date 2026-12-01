@@ -5,3 +5,5 @@ downloads/
 *.sqlite-shm
 *.sqlite-wal
 __pycache__/
+
+.playwright-mcp/

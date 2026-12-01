@@ -1,67 +1,77 @@
 # Khulna Polytechnic Institute website
 
-A plain PHP and SQLite backend with the existing HTML, CSS and JavaScript frontend. No Node.js, Composer packages or separate database service are required.
+The college website (plain HTML, CSS and JavaScript) with a small Node.js and SQLite backend and an admin dashboard. There are no packages to install: the server uses Node's built-in `http` and `node:sqlite` modules.
 
 ## Run locally
 
-Requires PHP 8.2+ with `pdo_sqlite` enabled. Check with `php -m`.
+Needs **Node.js 24 or newer**. Check with `node --version`. Install with `winget install OpenJS.NodeJS.LTS` or `scoop install nodejs-lts`.
 
-The included `.env` contains public presentation credentials:
+On Windows, double-click **start.bat**. Or run this from the project folder:
+
+```powershell
+node server.js        # or: pnpm start
+```
+
+Open http://localhost:8080. Sign in at http://localhost:8080/admin. Keep the terminal open; press Ctrl+C to stop. If port 8080 is busy, run `node server.js 8081`.
+
+The included `.env` has the presentation login:
 
 - Username: `admin`
 - Password: `CollegeDemo2026!`
 
-On Windows, double-click **start.bat**. Or run this from the project folder:
-
-   ```powershell
-   php run.php
-   ```
-
-Open http://localhost:8080. Sign in at http://localhost:8080/admin. Keep the terminal open while presenting. Press Ctrl+C to stop. If port 8080 is busy, run `php run.php 8081` and use port 8081 in the URLs.
-
-The database is created and the nine departments are loaded automatically if `data/college.sqlite` is missing. The downloadable ZIP includes an already initialised copy of this database. No SQL import or separate database server is needed. Once an account exists, change its password through **Account & security**; changing `.env` does not reset an existing account.
-
-On Windows, enable `extension=pdo_sqlite` in the loaded `php.ini` and make sure `extension_dir` points to PHP's `ext` folder. `php --ini` shows the loaded configuration. PHP has been installed through Scoop and SQLite enabled on this laptop. Open a fresh terminal if its environment predates the installation.
+On first start the server creates `data/college.sqlite` with the nine departments and the sample notices. Once the account exists, change the password in **Account**; changing `.env` later does not reset it.
 
 ## Dashboard
 
-- **Overview:** unread and total enquiries, department count, yearly intake, and recent messages.
-- **Contact inbox:** search by sender, email, topic or message. Filter unread, read and archived messages. Open full messages and change their status. Results are paginated, 20 per page.
-- **Departments:** edit the existing departments' English/Bangla names, code, category, description, labs, career opportunities and yearly seats. Names and seats update on the homepage; navigation and the full department page also read from SQLite. Department IDs and images stay fixed.
-- **Account & security:** change the password using the current password. All other sessions are signed out.
+- **Overview:** unread enquiries, notices on the website, departments, recent enquiries and the latest notices.
+- **Enquiries:** messages from the contact page. Filter by unread, read or archived, search, read the full message, reply in Gmail (opens a filled-in Gmail message in a new tab), and mark as unread or archived. Opening an enquiry marks it as read. 20 per page.
+- **Notices:** add, edit and delete notices. Each has a title (Bangla or English), a category (General, Admission, Exam, Academic, Event), a publish date, and an optional PDF/JPG/PNG attachment (up to 5 MB) or link. A live preview shows the notice as it will look on the website. A future date keeps it hidden until that day. Notices get a "New" tag for their first 7 days.
+- **Departments:** edit names, code, group, description, labs, careers and yearly seats.
+- **Account:** change the password. Other sessions are signed out.
 
-Messages are saved locally; they are not emailed. No teacher records or permanent deletion controls are included.
+## Where notices appear on the website
 
-## Authentication
+- **Notices page** (`notices.html`): the full table, with category filters and search.
+- **Home page:** the scrolling "Latest" ticker (5 newest) and the notice board section (6 newest).
 
-Passwords use PHP's `password_hash` / `password_verify`. Sessions use strict mode and HttpOnly, SameSite cookies, with a new session ID after login and password changes. Sessions expire after 30 minutes of inactivity or eight hours in total. Logout is a CSRF-protected POST and destroys the server session and browser cookie. All admin forms, including login, check CSRF tokens. Login and password-change attempts are limited to eight per 15 minutes per source address; contact submissions are limited to ten per ten minutes. Limits persist in SQLite across restarts.
+The HTML files contain `{{NOTICE_ROWS}}`, `{{NOTICE_LIST}}` and `{{NOTICE_TICKER}}` placeholders that the server fills from SQLite, the same way `{{DEPARTMENT_CARDS}}` works.
 
-## Storage and migration
+## Project layout
 
-`data/college.sqlite` stores departments, messages, admin accounts and rate limits. `data/sessions` stores private PHP sessions. Runtime data is excluded from Git; the presentation `.env` is included.
+```
+server.js            HTTP server: routes, static files, uploads, security headers
+server/config.js     .env loading and constants
+server/db.js         SQLite tables, upgrades and seed data
+server/auth.js       sessions, CSRF tokens, rate limits
+server/passwords.js  scrypt password hashing
+server/public.js     fills the public pages; contact form API
+server/admin.js      dashboard routes
+server/views.js      dashboard HTML
+server/notices.js    notice helpers shared by the website and dashboard
+assets/css/admin.css dashboard styles
+assets/js/admin.js   notice preview and delete confirmation
+```
 
-Existing SQLite messages and departments are preserved. On first PHP use, the app adds message statuses and authentication tables. A fresh database imports the nine departments from `server/departments.json`. Seed data never overwrites existing departments.
+## Security
 
-Back up `data` with the server stopped. Do not delete it to reset credentials. Optionally set `SQLITE_PATH` and `SESSION_PATH` in `.env` to private writable locations outside the project.
+Passwords are hashed with scrypt. Sessions are stored in SQLite and use an HttpOnly, SameSite=Strict cookie limited to `/admin`, with a new session ID after sign-in, sign-out and password changes. Sessions end after 30 minutes idle or 8 hours. Every admin form checks a CSRF token, and POST requests from other sites are refused. Sign-in and password changes are limited to 8 tries per 15 minutes, and contact messages to 10 per 10 minutes; limits survive restarts. Uploads are checked by their content (PDF, PNG or JPG only), saved under random names in `data/uploads/notices`, and served only if a notice uses them.
 
-## Production hosting
+Only `assets/`, the six HTML pages and uploaded notice files are served. `.env`, `data/`, `server/` and the tests are not reachable from the browser.
 
-Set the web server's document root to the **public** directory. Everything else, including `.env`, the SQLite file, PHP application files and HTML templates, stays outside the public document root. Do not serve the project root.
+## Storage
 
-Apache: enable `mod_rewrite` and allow the supplied `public/.htaccess`. Nginx: route requests to `public/index.php` using your normal PHP-FPM configuration. Static assets are served through the same PHP entry point.
+`data/college.sqlite` holds departments, messages, notices, admin accounts, sessions and rate limits. `data/uploads/notices` holds notice attachments. Both are excluded from Git. Back up the whole `data` folder with the server stopped. Set `SQLITE_PATH` in `.env` to move it.
 
-Replace the public demo password before public hosting. Use HTTPS and set `COOKIE_SECURE=true`. Use a persistent writable disk for the database and sessions. Keep PHP error display off and inspect server error logs for failures. The built-in PHP server is for local development only.
+Databases from the earlier PHP version work as they are. On first start the admin password is reset to the one in `.env`, because Node cannot read PHP's bcrypt hashes; messages and departments are kept.
+
+## Hosting
+
+Run `node server.js` behind a reverse proxy (for example Nginx or Caddy) with HTTPS, and set `COOKIE_SECURE=true`. Set `HOST=0.0.0.0` if the proxy is on another machine. Use a persistent disk for `data`. Replace the demo password first.
 
 ## Downloadable copy
 
-`downloads/college-website.zip` contains the website code, assets, screenshots, `.env`, launchers, and a consistent snapshot of `data/college.sqlite`. It excludes Git metadata, running sessions, logs and temporary SQLite files. Extract the entire ZIP before running **start.bat**. GitHub is not needed to run this copy.
+`python scripts/package.py` builds `downloads/college-website.zip` with the code, `.env`, a clean snapshot of the database and the notice uploads. Start the website once before packaging.
 
-To rebuild this package after making changes, start the website once to initialise its database, then run `python scripts/package.py`.
+## Tests
 
-## Verification
-
-Run `python tests/integration.py` (Python standard library only) to launch PHP with a separate temporary database. Tests cover legacy data migration, contact validation, protected pages, CSRF, session rotation and expiry, logout, password changes and session revocation, department edits, escaping, private file protection, persistent rate limits, inbox pagination, and all local page links, anchors and assets.
-
-Check PHP syntax with `php -l path/to/file.php`.
-
-Authentication follows the [PHP session security guidance](https://www.php.net/manual/en/session.security.ini.php) and [session management documentation](https://www.php.net/manual/en/features.session.security.management.php).
+`python tests/integration.py` (Python standard library only) starts the Node server on a temporary database and checks: data migration, contact validation, sign-in, CSRF, session rotation and expiry, sign-out, password changes, department edits, notice publishing with uploads, scheduling and deleting, escaping, private files, rate limits, inbox pagination, and every local link and anchor on the public pages.

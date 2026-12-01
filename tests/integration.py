@@ -1,4 +1,5 @@
-"""Real HTTP checks against PHP with a temporary SQLite database. Standard library only."""
+"""Real HTTP checks against the Node.js server with a temporary SQLite database. Python standard library only."""
+import hashlib
 import http.cookiejar
 from html.parser import HTMLParser
 from contextlib import contextmanager
@@ -55,16 +56,15 @@ class PageLinks(HTMLParser):
 class BackendTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.temp = tempfile.TemporaryDirectory(prefix="kpi-php-test-")
+        cls.temp = tempfile.TemporaryDirectory(prefix="kpi-node-test-")
         cls.db_path = Path(cls.temp.name) / "college.sqlite"
-        cls.session_path = Path(cls.temp.name) / "sessions"
         # Start with the previous backend's schema and a real legacy message.
         with connection(cls.db_path) as db:
             db.execute("CREATE TABLE messages (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, email TEXT NOT NULL, phone TEXT NOT NULL DEFAULT '', topic TEXT NOT NULL, message TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT (datetime('now')))")
             db.execute("INSERT INTO messages (name,email,topic,message) VALUES ('Legacy Student','legacy@example.com','Admission','A message from the previous backend.')")
         cls.env = {**os.environ, "ADMIN_USERNAME": "admin", "ADMIN_PASSWORD": PASSWORD,
-                   "SQLITE_PATH": str(cls.db_path), "SESSION_PATH": str(cls.session_path), "COOKIE_SECURE": "false"}
-        cls.log = open(Path(cls.temp.name) / "php.log", "w+", encoding="utf-8")
+                   "SQLITE_PATH": str(cls.db_path), "COOKIE_SECURE": "false", "HOST": "127.0.0.1"}
+        cls.log = open(Path(cls.temp.name) / "server.log", "w+", encoding="utf-8")
         cls.start_server()
 
     @classmethod
@@ -73,7 +73,7 @@ class BackendTests(unittest.TestCase):
             sock.bind(("127.0.0.1", 0))
             cls.port = sock.getsockname()[1]
         cls.base = f"http://127.0.0.1:{cls.port}"
-        cls.process = subprocess.Popen([shutil.which("php"), "-S", f"127.0.0.1:{cls.port}", "-t", "public", "public/index.php"],
+        cls.process = subprocess.Popen([shutil.which("node"), "server.js", str(cls.port)],
                                       cwd=ROOT, env=cls.env, stdout=cls.log, stderr=cls.log)
         for _ in range(100):
             try:
@@ -85,7 +85,7 @@ class BackendTests(unittest.TestCase):
                     break
                 time.sleep(.1)
         cls.log.seek(0)
-        raise RuntimeError("PHP failed to start: " + cls.log.read())
+        raise RuntimeError("Node failed to start: " + cls.log.read())
 
     @classmethod
     def tearDownClass(cls):
@@ -121,6 +121,22 @@ class BackendTests(unittest.TestCase):
             content = body.decode("utf-8") if not response.headers.get("Content-Type", "").startswith("image/") else ""
             return response.status, content, response.headers
 
+    def multipart(self, path, fields, files=None):
+        boundary = "----kpi-test-boundary"
+        parts = []
+        for name, value in fields.items():
+            parts.append(f'--{boundary}\r\nContent-Disposition: form-data; name="{name}"\r\n\r\n{value}\r\n'.encode())
+        for name, (filename, content, ctype) in (files or {}).items():
+            parts.append(f'--{boundary}\r\nContent-Disposition: form-data; name="{name}"; filename="{filename}"\r\nContent-Type: {ctype}\r\n\r\n'.encode() + content + b"\r\n")
+        body = b"".join(parts) + f"--{boundary}--\r\n".encode()
+        req = urllib.request.Request(self.base + path, data=body, headers={"Content-Type": f"multipart/form-data; boundary={boundary}"})
+        try:
+            response = self.client.open(req, timeout=10)
+        except urllib.error.HTTPError as error:
+            response = error
+        with response:
+            return response.status, response.read().decode("utf-8", "replace"), response.headers
+
     def token(self, html):
         return re.search(r'name="csrf" value="([a-f0-9]+)"', html)[1]
 
@@ -134,15 +150,16 @@ class BackendTests(unittest.TestCase):
             status, html, _ = self.request(page)
             self.assertEqual(status, 200, page)
             self.assertNotIn("{{DEPARTMENT", html)
-        for path in ["/.env", "/data/college.sqlite", "/server/bootstrap.php", "/server/departments.json", "/tests/integration.py", "/assets/../.env", "/assets/%2e%2e/server/admin.php"]:
+        for path in ["/.env", "/data/college.sqlite", "/server/db.js", "/server.js", "/package.json", "/server/departments.json", "/data/uploads/notices/x.pdf", "/uploads/notices/0123456789abcdef0123456789abcdef.pdf", "/tests/integration.py", "/assets/../.env", "/assets/%2e%2e/server/admin.js"]:
             self.assertEqual(self.request(path)[0], 404, path)
         with connection(self.db_path) as db:
             self.assertIn("status", [row[1] for row in db.execute("PRAGMA table_info(messages)")])
             self.assertEqual(db.execute("SELECT status FROM messages WHERE id=1").fetchone()[0], "unread")
             self.assertEqual(db.execute("SELECT COUNT(*) FROM departments").fetchone()[0], 9)
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM notices").fetchone()[0], 10)
             hashed = db.execute("SELECT password_hash FROM admins").fetchone()[0]
             self.assertNotEqual(hashed, PASSWORD)
-            self.assertTrue(hashed.startswith("$2y$") or hashed.startswith("$argon"))
+            self.assertTrue(hashed.startswith("scrypt$"))
 
     def test_02_login_csrf_rotation_and_logout(self):
         for route in ["/admin", "/admin/messages", "/admin/departments", "/admin/account"]:
@@ -193,6 +210,9 @@ class BackendTests(unittest.TestCase):
             self.assertEqual(self.request("/admin/messages", {"csrf": self.token(html), "id": id_, "status": state})[0], 303)
             with connection(self.db_path) as db:
                 self.assertEqual(db.execute("SELECT status FROM messages WHERE id=?", [id_]).fetchone()[0], state)
+        self.assertEqual(self.request(f"/admin/messages?view={id_}")[0], 200)
+        with connection(self.db_path) as db:
+            self.assertEqual(db.execute("SELECT status FROM messages WHERE id=?", [id_]).fetchone()[0], "read")
         self.assertEqual(self.request("/admin/messages?view=999999")[0], 404)
         self.assertIn("No messages found", self.request("/admin/messages?q=nothingmatches987")[1])
 
@@ -212,7 +232,7 @@ class BackendTests(unittest.TestCase):
             self.assertIn("Updated Civil Programme", self.request(path)[1])
         public = self.request("/departments.html")[1]
         self.assertIn("Survey lab", public)
-        self.assertIn("<td>110</td>", public)
+        self.assertIn('<td class="num">110</td>', public)
         self.assertEqual(self.request("/admin/departments?edit=missing")[0], 404)
 
     def test_05_password_change_revokes_other_sessions(self):
@@ -236,9 +256,8 @@ class BackendTests(unittest.TestCase):
         self.assertNotEqual(next(c.value for c in self.jar if c.name == "kpi_admin"), "attackerchosenidentifier")
         self.login()
         session = next(c.value for c in self.jar if c.name == "kpi_admin")
-        file = self.session_path / ("sess_" + session)
-        body = file.read_text()
-        file.write_text(re.sub(r'last_seen\|i:\d+;', 'last_seen|i:1;', body))
+        with connection(self.db_path) as db:
+            db.execute("UPDATE sessions SET last_seen = 1 WHERE id = ?", [hashlib.sha256(session.encode()).hexdigest()])
         self.assertEqual(self.request("/admin")[0], 303)
 
     def test_07_rate_limits_survive_server_restart(self):
@@ -267,7 +286,7 @@ class BackendTests(unittest.TestCase):
         self.assertNotIn("Pagination Student 00", first)
         self.assertIn("Pagination Student 00", second)
         self.assertNotIn("Pagination Student 24", second)
-        self.assertIn("2 / 2", self.request("/admin/messages?q=pagination%40example.com&page=999")[1])
+        self.assertIn("Page 2 of 2", self.request("/admin/messages?q=pagination%40example.com&page=999")[1])
 
     def test_09_public_links_assets_and_anchors(self):
         cache = {}
@@ -285,6 +304,45 @@ class BackendTests(unittest.TestCase):
                 self.assertIn(status, [200, 303], f"Broken resource on {page}: {link}")
                 if url.fragment and "text/html" in headers.get("Content-Type", ""):
                     self.assertIn(urllib.parse.unquote(url.fragment), PageLinks(content).ids, f"Missing anchor on {page}: {link}")
+
+    def test_10_notices_publish_edit_schedule_and_delete(self):
+        self.assertEqual(self.request("/admin/notices")[0], 303)
+        self.login()
+        status, page, _ = self.request("/admin/notices?new")
+        self.assertEqual(status, 200)
+        token = self.token(page)
+        today = time.strftime("%Y-%m-%d")
+        pdf = b"%PDF-1.4\n% test notice\n"
+        fields = {"csrf": token, "title": "Midterm exam routine <published>", "category": "exam", "published_on": today, "link": ""}
+        self.assertEqual(self.multipart("/admin/notices", {**fields, "csrf": "bad"})[0], 403)
+        self.assertEqual(self.multipart("/admin/notices", {**fields, "title": "x"})[0], 422)
+        self.assertEqual(self.multipart("/admin/notices", {**fields, "category": "bad"})[0], 422)
+        self.assertEqual(self.multipart("/admin/notices", {**fields, "published_on": "2026-02-30"})[0], 422)
+        self.assertEqual(self.multipart("/admin/notices", {**fields, "link": "javascript:alert(1)"})[0], 422)
+        self.assertEqual(self.multipart("/admin/notices", fields, {"file": ("evil.html", b"<script>alert(1)</script>", "application/pdf")})[0], 422)
+        self.assertEqual(self.multipart("/admin/notices", fields, {"file": ("routine.pdf", pdf, "application/pdf")})[0], 303)
+        with connection(self.db_path) as db:
+            id_, stored = db.execute("SELECT id, file FROM notices WHERE title LIKE 'Midterm%'").fetchone()
+        for path in ["/notices.html", "/"]:
+            html = self.request(path)[1]
+            self.assertIn("Midterm exam routine &lt;published&gt;", html)
+            self.assertIn(f"/uploads/notices/{stored}", html)
+            self.assertNotIn("{{NOTICE", html)
+        self.assertIn('<span class="tag new">New</span>', self.request("/notices.html")[1])
+        status, body, headers = self.request(f"/uploads/notices/{stored}")
+        self.assertEqual(status, 200)
+        self.assertEqual(headers["Content-Type"], "application/pdf")
+        # Edit: move to a future date, so it is hidden from the public site but kept in the dashboard.
+        self.assertEqual(self.multipart("/admin/notices", {**fields, "id": id_, "title": "Midterm routine (revised)", "published_on": "2099-01-01", "remove_file": "on"})[0], 303)
+        self.assertNotIn("Midterm routine (revised)", self.request("/notices.html")[1])
+        self.assertIn("scheduled", self.request("/admin/notices")[1])
+        self.assertEqual(self.request(f"/uploads/notices/{stored}")[0], 404)
+        self.assertEqual(self.request("/admin/notices?edit=999999")[0], 404)
+        _, page, _ = self.request("/admin/notices")
+        self.assertEqual(self.request("/admin/notices/delete", {"id": id_})[0], 403)
+        self.assertEqual(self.request("/admin/notices/delete", {"csrf": self.token(page), "id": id_})[0], 303)
+        with connection(self.db_path) as db:
+            self.assertIsNone(db.execute("SELECT 1 FROM notices WHERE id = ?", [id_]).fetchone())
 
 
 if __name__ == "__main__":
